@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: mohamed-elazhary-content-manager
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: TIMEZONE
+        value: Africa/Cairo
+      - key: BRAND_NAME
+        value: MR / MOHAMED ELAZHARY
+      - key: BRAND_PHONE
+        value: "01123855083"
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: FB_PAGE_ID
+        sync: false
+      - key: FB_PAGE_ACCESS_TOKEN
+        sync: false
+      - key: YOUTUBE_CLIENT_ID
+        sync: false
+      - key: YOUTUBE_CLIENT_SECRET
+        sync: false
+      - key: YOUTUBE_REFRESH_TOKEN
+        sync: false
+
+    healthCheckPath: /api/health
