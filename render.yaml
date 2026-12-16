@@ -16,6 +16,8 @@ services:
         value: "01123855083"
       - key: ADMIN_PASSWORD
         sync: false
+      - key: DATABASE_URL
+        sync: false
       - key: FB_PAGE_ID
         sync: false
       - key: FB_PAGE_ACCESS_TOKEN

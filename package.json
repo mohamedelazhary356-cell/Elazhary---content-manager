@@ -1,1 +1,18 @@
-{"description":"Portable Arabic content manager for Facebook and YouTube scheduling","engines":{"node":">=18"},"main":"server.js","name":"mohamed-elazhary-content-manager-portable","private":true,"scripts":{"check":"node --check server.js && node --check public/app.js","start":"node server.js"},"version":"1.0.0"}
+{
+ "description": "Portable Arabic content manager for Facebook and YouTube scheduling",
+ "engines": {
+  "node": ">=18"
+ },
+ "main": "server.js",
+ "name": "mohamed-elazhary-content-manager-portable",
+ "private": true,
+ "scripts": {
+  "check": "node --check server.js && node --check public/app.js",
+  "start": "node server.js"
+ },
+ "version": "2.0.0",
+ "dependencies": {
+  "mysql2": "^3.11.0",
+  "pg": "^8.13.0"
+ }
+}
