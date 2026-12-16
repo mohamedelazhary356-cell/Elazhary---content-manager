@@ -1,0 +1,35 @@
+name: Unzip content manager
+on: push
+permissions:
+  contents: write
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract zip to repo root
+        run: |
+          set -e
+          mkdir -p /tmp/extract
+          unzip -o mohamed-elazhary-content-manager-portable.zip -d /tmp/extract
+          rm -rf /tmp/extract/__MACOSX
+          if [ ! -f /tmp/extract/render.yaml ]; then
+            inner=$(find /tmp/extract -maxdepth 3 -name render.yaml | head -n 1)
+            if [ -n "$inner" ]; then
+              src=$(dirname "$inner")
+              cp -a "$src"/. /tmp/extract/
+              rm -rf "$src"
+            fi
+          fi
+          cp -a /tmp/extract/. .
+          rm -f mohamed-elazhary-content-manager-portable.zip
+          rm -f .github/workflows/unzip.yml
+          ls -la
+          test -f render.yaml
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Add Mohamed Elazhary Content Manager code"
+          git push
