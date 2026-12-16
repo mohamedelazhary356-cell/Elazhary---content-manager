@@ -128,9 +128,9 @@ function voice(){S.jobs=S.jobs||[];$('view').innerHTML=`<div class="card"><h2>م
 <select id="vjType"><option value="curiosity">ريل فضولي</option><option value="exam-reel">ريل مراجعة</option><option value="lesson">درس طويل</option></select></div>
 <label>السكريبت<textarea id="vjScript" rows="3"></textarea></label>
 <label>تسجيل صوتك<input type="file" id="vjAudio" accept="audio/*"></label>
-<button onclick="addVoiceJob()">إرسال مهمة الصوت</button>
+<button onclick="addVoiceJob()">إرسال مهمة الصوت</button> <button class="alt" onclick="processJob('clean-voice')">تنظيف الصوت بـ ffmpeg</button> <button class="alt" onclick="processJob('clip')">قص أول 30 ثانية</button> <button class="alt" onclick="processJob('thumbnail')">استخراج صورة من الفيديو</button>
 <p class="muted">السيستم يسجل المهمة ويرفع الصوت؛ تنظيف الصوت والمونتاج بمشاهد واقعية متزامنة من غير كلام مكتوب على الفيديو يتم في Muse، والحالة تظهر هنا.</p></div>
-${S.jobs.map(j=>`<div class="card"><span class="badge">${esc(j.type)}</span> <span class="badge">${esc(j.status)}</span><h3>${esc(j.title)}</h3><p class="muted">${esc(j.grade)} · ${esc(j.createdAt||'')}</p><p>${esc(j.note||'')}</p></div>`).join('')}`}
+${S.jobs.map(j=>`<div class="card"><span class="badge">${esc(j.type)}</span> <span class="badge">${esc(j.status)}</span><h3>${esc(j.title)}</h3><p class="muted">${esc(j.grade)} · ${esc(j.createdAt||'')}</p><p>${esc(j.note||'')}</p>${j.outputUrl?`<a href="${j.outputUrl}" download>تنزيل الناتج</a>`:''}${j.error?`<p>${esc(j.error)}</p>`:''}</div>`).join('')}`}
 window.addVoiceJob=async()=>{let audioUrl='',audioName='';const f=$('vjAudio').files[0];
 if(f){const buf=await f.arrayBuffer();let bin='';new Uint8Array(buf).forEach(b=>bin+=String.fromCharCode(b));
 const r=await fetch('/api/upload',{method:'POST',headers:H(),body:JSON.stringify({name:f.name,data:btoa(bin)})});
@@ -143,7 +143,7 @@ $('view').innerHTML+=`<div class="card"><h2>الربط الرسمي والنشر
 <p>قاعدة البيانات: <b>${st.db==='file'?'ملف مؤقت — ضع DATABASE_URL عشان الثبات':'ثابتة ('+st.db+')'}</b><br>
 فيسبوك: <b>${st.facebook?'مربوط':'غير مربوط'}</b> · يوتيوب: <b>${st.youtube?'مربوط':'غير مربوط'}</b></p>
 ${st.envNeeded.length?`<p class="muted">ضع القيم دي بنفسك في Render ← Environment (ما تتبعتش في الشات):<br><b>${st.envNeeded.join('<br>')}</b></p>`:'<p>كل الربط جاهز للنشر والجدولة الفعلية وكشف الإجابات تلقائيًا.</p>'}
-<button class="alt" onclick="revealDue()">تشغيل كشف الإجابات المستحقة دلوقتي</button></div>
+<button class="alt" onclick="revealDue()">تشغيل كشف الإجابات المستحقة دلوقتي</button> <button onclick="connTest()">اختبار الربط (من غير نشر)</button> <button onclick="syncAnalytics()">مزامنة التحليلات الحقيقية</button><pre id="connOut"></pre><p class="muted">Keep-awake: خدمة مجانية زي UptimeRobot تراقب /api/ping كل 10 دقايق. النوم ممكن يفضل على الخطة المجانية.</p></div>
 <div class="card"><h2>نسخ احتياطي</h2>
 <button onclick="exportBackup()">تنزيل نسخة احتياطية JSON</button>
 <label>استيراد نسخة<input type="file" id="imp" accept=".json"></label>
@@ -165,3 +165,11 @@ else alert(j.error||'فشل النشر — تأكد من الربط في الإ�
 // duplicate guard on question add + publish button hint in items
 const _addQ=window.addQ;window.addQ=()=>{const q=$('nq').value;
 if(S.questions.some(x=>x.question.trim()===q.trim()))return alert('تكرار: السؤال ده موجود في البنك قبل كده');_addQ()};
+
+window.connTest=async()=>{$('connOut').textContent='جاري الاختبار…';const r=await fetch('/api/connection-test',{method:'POST',headers:H()});$('connOut').textContent=JSON.stringify(await r.json(),null,2)};
+window.syncAnalytics=async()=>{const r=await fetch('/api/analytics/sync',{method:'POST',headers:H()});const j=await r.json();alert('مزامنة: فيسبوك '+j.facebook.updated+' · يوتيوب '+j.youtube.updated);S=await(await fetch('/api/state',{headers:H()})).json();tab='analytics';render()};
+window.processJob=async type=>{const f=$('vjAudio').files[0];if(!f)return alert('اختر الملف الأول');
+const buf=await f.arrayBuffer();let bin='';new Uint8Array(buf).forEach(b=>bin+=String.fromCharCode(b));
+const up=await(await fetch('/api/upload',{method:'POST',headers:H(),body:JSON.stringify({name:f.name,data:btoa(bin)})})).json();
+const r=await fetch('/api/process-job',{method:'POST',headers:H(),body:JSON.stringify({type,title:$('vjTitle').value,inputName:up.url.split('/').pop(),start:0,duration:30})});
+const j=await r.json();alert(r.ok?'بدأت المعالجة — تابع الحالة هنا بعد شوية':'فشل: '+(j.error||''));S=await(await fetch('/api/state',{headers:H()})).json();render()};
