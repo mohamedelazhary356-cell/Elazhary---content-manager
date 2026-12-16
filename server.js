@@ -230,7 +230,7 @@ http.createServer(async(req,res)=>{
   if(u.pathname.startsWith('/uploads/')){const fp=path.join(UP,path.basename(u.pathname));
     if(!fs.existsSync(fp))return send(res,404,'not found','text/plain');
     return send(res,200,fs.readFileSync(fp),mime[path.extname(fp)]||'application/octet-stream')}
-  const f=u.pathname==='/'?'index.html':u.pathname.slice(1),fp=path.join(PUB,f);
+  const f=u.pathname==='/'?'index.html':u.pathname==='/privacy'?'privacy.html':u.pathname.slice(1),fp=path.join(PUB,f);
   if(!fp.startsWith(PUB)||!fs.existsSync(fp)||fs.statSync(fp).isDirectory())return send(res,404,'not found','text/plain');
   send(res,200,fs.readFileSync(fp),mime[path.extname(fp)]||'application/octet-stream');
 }).listen(PORT,async()=>{await initDb();console.log('listening',PORT,'db',dbMode);tick()});
