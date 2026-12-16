@@ -43,7 +43,7 @@ list.slice(0,60).map(i=>`<div class="card"><span class="badge">${i.platform==='f
 <h3>${esc(i.title)}</h3><p class="muted">${esc(i.scheduledAt||'')} ${i.postUrl?`· <a href="${esc(i.postUrl)}" target="_blank">رابط النشر</a>`:''}</p>
 <details><summary>الكابشن</summary><p>${esc(i.caption)}</p><button class="alt" onclick="navigator.clipboard.writeText(S.items.find(x=>x.id==${JSON.stringify(i.id)}).caption)">نسخ الكابشن</button></details>
 ${i.answerKey?`<details><summary>الإجابة الخاصة</summary><p>${esc(i.answerKey)}<br>${esc(i.explanation||'')}</p></details>`:''}
-<button onclick="setStatus(${JSON.stringify(i.id)},'scheduled')">اعتماد وجدولة</button><button class="alt" onclick="setStatus(${JSON.stringify(i.id)},'published')">تعليم كمنشور</button>
+<button onclick="publishItem(${JSON.stringify(i.id)})">نشر/جدولة فعليًا</button><button onclick="setStatus(${JSON.stringify(i.id)},'scheduled')">اعتماد وجدولة</button><button class="alt" onclick="setStatus(${JSON.stringify(i.id)},'published')">تعليم كمنشور</button>
 <button class="alt" onclick="reveal(${JSON.stringify(i.id)})">كشف الإجابة</button><button class="danger" onclick="delItem(${JSON.stringify(i.id)})">حذف</button></div>`).join('')}
 window.setStatus=(id,st)=>{const i=S.items.find(x=>x.id==id);i.status=st;if(st==='published')i.publishedAt=new Date().toISOString();save()};
 window.reveal=id=>{S.items.find(x=>x.id==id).answerRevealedAt=new Date().toISOString();save()};
@@ -77,3 +77,91 @@ function settings(){const s=S.settings;$('view').innerHTML=`<div class="card"><h
 <label>ملاحظات الجمهور<textarea id="aud">${esc(s.audienceNotes)}</textarea></label>
 <button onclick="saveSettings()">حفظ الإعدادات</button></div>`}
 window.saveSettings=()=>{Object.assign(S.settings,{phone:$('phone').value,brandVoice:$('voice').value,cta:$('cta').value,weeklyGoal:$('goal').value,audienceNotes:$('aud').value});save()};
+// ===== v2: calendar / analytics / covers / voice / connect / backup / notifications =====
+TABS.splice(4,0,['calendar','التقويم'],['analytics','التحليلات'],['covers','الأغلفة والمصغرات'],['voice','الصوت والريلز']);
+const _render=render;render=function(){$('tabs').innerHTML=TABS.map(([k,n])=>`<button class="${tab===k?'on':''}" onclick="tab='${k}';render()">${n}</button>`).join('');
+({dash,accounts,questions,items,lessons,files,competitors,experiments,settings,calendar,analytics,covers,voice}[tab])()};
+const GRADE_TIMES={'رابعة ابتدائي':'15:30','خامسة ابتدائي':'16:30','ساتة ابتدائي':'17:30','أولى إعدادي':'18:30','تانية إعدادي':'19:30','تالتة إعدادي':'20:30'};
+function calendar(){const days=[...Array(7)].map((_,d)=>{const dt=new Date();dt.setDate(dt.getDate()+d);return dt});
+$('view').innerHTML=`<div class="card"><h2>تقويم النشر — اسحب وأفلت لتغيير اليوم</h2>
+<p class="muted">مواعيد ثابتة (القاهرة): فضولي يوتيوب 14:00/فيسبوك 14:30 · دروس 15:00/16:00/17:00 · ريلز مراجعة ${Object.entries(GRADE_TIMES).map(([g,t])=>g+' '+t).join(' · ')}</p></div>
+<div class="cal">${days.map(dt=>{const key=dt.toISOString().slice(0,10);
+return `<div class="day" ondragover="event.preventDefault()" ondrop="dropDay(event,'${key}')"><h3>${dt.toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'numeric'})}</h3>
+${S.items.filter(i=>(i.scheduledAt||'').slice(0,10)===key).slice(0,12).map(i=>`<div class="chip" draggable="true" ondragstart="event.dataTransfer.setData('text','${i.id}')">
+<span class="badge">${i.platform==='facebook'?'فيسبوك':'يوتيوب'}</span> ${esc(i.title.slice(0,60))}<br><span class="muted">${esc((i.scheduledAt||'').slice(11,16))} · ${esc(i.status)}</span></div>`).join('')||'<p class="muted">فاضي</p>'}</div>`}).join('')}</div>`}
+window.dropDay=(e,key)=>{const id=e.dataTransfer.getData('text');const i=S.items.find(x=>String(x.id)===id);if(!i)return;
+const grade=Object.keys(GRADE_TIMES).find(g=>i.title.includes(g));const t=grade?GRADE_TIMES[grade]:(i.scheduledAt||'').slice(11,16)||'15:30';
+i.scheduledAt=key+'T'+t+':00';i.status='scheduled';save()};
+async function analytics(){$('view').innerHTML='<div class="card">جاري التحليل…</div>';
+const r=await fetch('/api/analytics',{headers:H()});const a=await r.json();
+$('view').innerHTML=`<div class="grid"><div class="stat"><b>${a.totals.published}</b>منشور</div><div class="stat"><b>${a.totals.scheduled}</b>مجدول</div>
+<div class="stat"><b>${a.totals.questions}</b>سؤال</div></div>
+<div class="card"><h2>حسب المنصة والنوع</h2>${Object.entries(a.by).map(([k,b])=>`<div class="item"><b>${esc(k)}</b> — ${b.count} عنصر، ${b.published} منشور، مشاهدات ${b.views}، لايك ${b.likes}، تعليقات ${b.comments}، مشاركات ${b.shares}، مشتركون ${b.subs}</div>`).join('')}</div>
+<div class="card"><h2>الأعلى مشاهدة / أفضل هوك</h2>${a.top.map(i=>`<div class="item">${esc(i.title)} — ${i.views} مشاهدة<br><span class="muted">${esc(i.hook)}</span></div>`).join('')||'<p class="muted">سجّل المشاهدات على العناصر عشان التحليل يشتغل</p>'}</div>
+<div class="card"><h2>المشاهدات حسب ساعة النشر (UTC)</h2><p>${Object.entries(a.hours).map(([h,v])=>h+':00 ← '+v).join(' · ')||'لا بيانات بعد'}</p></div>`}
+function covers(){$('view').innerHTML=`<div class="card"><h2>مولّد الأغلفة والمصغرات</h2>
+<label>نوع الغلاف<select id="cvType"><option value="reel">ريل/شورت 1080×1920 — هوك كبير، من غير صورة محمد</option>
+<option value="lesson">درس طويل 1280×720 — صورة محمد إلزامية</option></select></label>
+<label>الهوك / عنوان المصغرة<input id="cvHook" placeholder="مثال: ليه التلج بيطفو ومش بيغرق؟"></label>
+<label>الصف<input id="cvGrade" placeholder="مثال: الصف الخامس الابتدائي"></label>
+<label>صورة محمد (للدرس الطويل فقط)<input type="file" id="cvPhoto" accept="image/*"></label>
+<button onclick="makeCover()">إنشاء وتنزيل الغلاف</button>
+<p class="muted">الريلز والشورتات: هوك فضولي ضخم من غير كشف الإجابة ومن غير صورة. الدروس الطويلة: صورة محمد كبيرة وكلمات قليلة ضخمة.</p></div>`}
+window.makeCover=async()=>{const type=$('cvType').value,hook=$('cvHook').value||'سؤال علوم',grade=$('cvGrade').value;
+const c=document.createElement('canvas');c.width=type==='reel'?1080:1280;c.height=type==='reel'?1920:720;const x=c.getContext('2d');
+const g=x.createLinearGradient(0,0,c.width,c.height);g.addColorStop(0,'#0a2a44');g.addColorStop(1,'#123a5c');x.fillStyle=g;x.fillRect(0,0,c.width,c.height);
+x.fillStyle='#ff8c1a';x.fillRect(0,0,c.width,16);x.direction='rtl';
+if(type==='lesson'){const f=$('cvPhoto').files[0];if(!f){alert('الدرس الطويل لازم صورة محمد — اختر الصورة الأول');return}
+const img=new Image();img.src=URL.createObjectURL(f);await img.decode();
+x.save();x.beginPath();x.arc(c.width-260,c.height/2,210,0,7);x.clip();
+const sc=Math.max(420/img.width,420/img.height);x.drawImage(img,c.width-260-img.width*sc/2,c.height/2-img.height*sc/2,img.width*sc,img.height*sc);x.restore();
+x.strokeStyle='#ffb35c';x.lineWidth=10;x.beginPath();x.arc(c.width-260,c.height/2,210,0,7);x.stroke();
+x.textAlign='right';x.fillStyle='#fff';x.font='bold 92px Tahoma';wrap(x,hook,c.width-540,240,640,115)}
+else{x.textAlign='center';x.fillStyle='#fff';x.font='bold 118px Tahoma';wrapC(x,hook,c.width/2,700,940,150);
+x.font='bold 64px Tahoma';x.fillStyle='#ffb35c';if(grade)x.fillText(grade,c.width/2,1500)}
+x.textAlign='center';x.font='bold 42px Tahoma';x.fillStyle='#ffb35c';
+x.fillText('MR / MOHAMED ELAZHARY · '+S.settings.phone,c.width/2,c.height-60);
+const a=document.createElement('a');a.download=type+'-cover.png';a.href=c.toDataURL();a.click()};
+function wrapC(x,t,cx,py,mw,lh){let line='',y=py;for(const w of t.split(' ')){if(x.measureText(line+w).width>mw){x.fillText(line,cx,y);y+=lh;line=''}line+=w+' '}x.fillText(line,cx,y)}
+function voice(){S.jobs=S.jobs||[];$('view').innerHTML=`<div class="card"><h2>من صوتك لريل / درس</h2>
+<div class="row"><input id="vjTitle" placeholder="العنوان"><input id="vjGrade" placeholder="الصف">
+<select id="vjType"><option value="curiosity">ريل فضولي</option><option value="exam-reel">ريل مراجعة</option><option value="lesson">درس طويل</option></select></div>
+<label>السكريبت<textarea id="vjScript" rows="3"></textarea></label>
+<label>تسجيل صوتك<input type="file" id="vjAudio" accept="audio/*"></label>
+<button onclick="addVoiceJob()">إرسال مهمة الصوت</button>
+<p class="muted">السيستم يسجل المهمة ويرفع الصوت؛ تنظيف الصوت والمونتاج بمشاهد واقعية متزامنة من غير كلام مكتوب على الفيديو يتم في Muse، والحالة تظهر هنا.</p></div>
+${S.jobs.map(j=>`<div class="card"><span class="badge">${esc(j.type)}</span> <span class="badge">${esc(j.status)}</span><h3>${esc(j.title)}</h3><p class="muted">${esc(j.grade)} · ${esc(j.createdAt||'')}</p><p>${esc(j.note||'')}</p></div>`).join('')}`}
+window.addVoiceJob=async()=>{let audioUrl='',audioName='';const f=$('vjAudio').files[0];
+if(f){const buf=await f.arrayBuffer();let bin='';new Uint8Array(buf).forEach(b=>bin+=String.fromCharCode(b));
+const r=await fetch('/api/upload',{method:'POST',headers:H(),body:JSON.stringify({name:f.name,data:btoa(bin)})});
+const j=await r.json();audioUrl=j.url;audioName=f.name}
+const r=await fetch('/api/voice-job',{method:'POST',headers:H(),body:JSON.stringify({title:$('vjTitle').value,grade:$('vjGrade').value,type:$('vjType').value,script:$('vjScript').value,audioUrl,audioName})});
+if(r.ok){const s=await(await fetch('/api/state',{headers:H()})).json();S=s;render()}else alert('فشل إرسال المهمة')};
+// settings: connect status + backup/export/import + notifications (appended after original settings render)
+const _settings=settings;settings=async function(){_settings();const r=await fetch('/api/status',{headers:H()});const st=await r.json();
+$('view').innerHTML+=`<div class="card"><h2>الربط الرسمي والنشر الفعلي</h2>
+<p>قاعدة البيانات: <b>${st.db==='file'?'ملف مؤقت — ضع DATABASE_URL عشان الثبات':'ثابتة ('+st.db+')'}</b><br>
+فيسبوك: <b>${st.facebook?'مربوط':'غير مربوط'}</b> · يوتيوب: <b>${st.youtube?'مربوط':'غير مربوط'}</b></p>
+${st.envNeeded.length?`<p class="muted">ضع القيم دي بنفسك في Render ← Environment (ما تتبعتش في الشات):<br><b>${st.envNeeded.join('<br>')}</b></p>`:'<p>كل الربط جاهز للنشر والجدولة الفعلية وكشف الإجابات تلقائيًا.</p>'}
+<button class="alt" onclick="revealDue()">تشغيل كشف الإجابات المستحقة دلوقتي</button></div>
+<div class="card"><h2>نسخ احتياطي</h2>
+<button onclick="exportBackup()">تنزيل نسخة احتياطية JSON</button>
+<label>استيراد نسخة<input type="file" id="imp" accept=".json"></label>
+<button class="alt" onclick="importBackup()">استيراد</button></div>
+<div class="card"><h2>الإشعارات والتطبيق</h2>
+<button onclick="enableNotif()">تفعيل إشعارات المتصفح</button>
+<p class="muted">للتثبيت كتطبيق: زر «تثبيت التطبيق» أو من متصفح الموبايل «إضافة إلى الشاشة الرئيسية».</p></div>`};
+window.revealDue=async()=>{await fetch('/api/reveal-due',{method:'POST',headers:H()});alert('اتشغل كشف الإجابات المستحقة (أكتر من 24 ساعة)')};
+window.exportBackup=async()=>{const r=await fetch('/api/backup',{headers:H()});const b=await r.blob();
+const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='content-manager-backup.json';a.click()};
+window.importBackup=async()=>{const f=$('imp').files[0];if(!f)return;const j=JSON.parse(await f.text());
+const r=await fetch('/api/import',{method:'POST',headers:H(),body:JSON.stringify(j)});
+if(r.ok){S=await(await fetch('/api/state',{headers:H()})).json();render();alert('تم الاستيراد')}else alert('فشل الاستيراد')};
+window.enableNotif=async()=>{if(!('Notification' in window))return alert('المتصفح لا يدعم الإشعارات');
+const p=await Notification.requestPermission();if(p==='granted')new Notification('مدير محتوى محمد الأزهري',{body:'الإشعارات مفعلة — تنبيه قبل النشر وعند الفشل',icon:'/icon-192.png'})};
+window.publishItem=async id=>{const r=await fetch('/api/publish',{method:'POST',headers:H(),body:JSON.stringify({itemId:id})});
+const j=await r.json();if(r.ok){S=await(await fetch('/api/state',{headers:H()})).json();render();alert('تم: '+j.postUrl)}
+else alert(j.error||'فشل النشر — تأكد من الربط في الإعدادات')};
+// duplicate guard on question add + publish button hint in items
+const _addQ=window.addQ;window.addQ=()=>{const q=$('nq').value;
+if(S.questions.some(x=>x.question.trim()===q.trim()))return alert('تكرار: السؤال ده موجود في البنك قبل كده');_addQ()};

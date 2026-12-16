@@ -10,3 +10,4 @@ label{display:block;margin:10px 0}input,textarea,select{width:100%;padding:10px;
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}.stat{background:#123a5c;border-radius:14px;padding:18px;text-align:center}.stat b{font-size:32px;display:block;color:#ffb35c}
 .item{border-top:1px solid #245;padding:12px 0;white-space:pre-wrap}.muted{color:#aac4d4}.badge{background:#1d5b7a;border-radius:20px;padding:2px 10px;font-size:13px}
 a{color:#7fd4ff}details{margin:8px 0}
+.cal{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}.day{background:#0d2b45;border:1px solid #1d4d6b;border-radius:14px;padding:12px;min-height:160px}.chip{background:#123a5c;border-radius:10px;padding:8px;margin:8px 0;cursor:grab;font-size:14px}
