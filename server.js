@@ -1,6 +1,6 @@
 
 // Mohamed Elazhary Content Manager — external full system (Facebook + YouTube only)
-const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto');
+const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto'),{spawn,spawnSync}=require('child_process');
 const PORT=process.env.PORT||3000,ROOT=__dirname,PUB=path.join(ROOT,'public'),DATA=path.join(ROOT,'data'),UP=path.join(ROOT,'uploads');
 fs.mkdirSync(DATA,{recursive:true});fs.mkdirSync(UP,{recursive:true});
 const STATE=path.join(DATA,'state.json'),SEED=path.join(DATA,'seed.json');
@@ -116,10 +116,72 @@ function analytics(s){const by={};for(const i of s.items){const k=i.platform+'/'
   const hours={};for(const i of s.items)if(i.views&&i.scheduledAt){const h=new Date(i.scheduledAt).getUTCHours();hours[h]=(hours[h]||0)+i.views}
   return{by,top,hours,totals:{items:s.items.length,questions:s.questions.length,
     published:s.items.filter(i=>i.status==='published').length,scheduled:s.items.filter(i=>i.status==='scheduled').length}}}
+
+// ---------- v3: connection test / analytics sync / keep-awake / ffmpeg pipeline ----------
+const ffmpegOk=(()=>{try{return spawnSync('ffmpeg',['-version']).status===0}catch{return false}})();
+async function connectionTest(){
+  const out={db:{configured:!!process.env.DATABASE_URL,mode:dbMode,ok:dbMode!=='file'},
+    facebook:{configured:fbReady(),ok:false},youtube:{configured:ytReady(),ok:false},ffmpeg:ffmpegOk,publishedTestPost:false};
+  if(fbReady()){try{const r=await fetch(`https://graph.facebook.com/v21.0/${process.env.FB_PAGE_ID}?fields=id,name,fan_count&access_token=${encodeURIComponent(process.env.FB_PAGE_ACCESS_TOKEN)}`);
+    const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);
+    out.facebook={configured:true,ok:true,pageId:j.id,pageName:j.name,followers:j.fan_count??null}}catch(e){out.facebook.error=e.message}}
+  if(ytReady()){try{const tok=await ytToken();
+    const r=await fetch('https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true',{headers:{Authorization:'Bearer '+tok}});
+    const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);const c=j.items?.[0];
+    out.youtube={configured:true,ok:!!c,channelId:c?.id||null,channelTitle:c?.snippet?.title||null,
+      subscribers:c?+c.statistics.subscriberCount:null,views:c?+c.statistics.viewCount:null,videos:c?+c.statistics.videoCount:null}}
+    catch(e){out.youtube.error=e.message}}
+  return out}
+async function analyticsSync(){
+  const s=await loadState();const res={facebook:{updated:0,errors:[]},youtube:{updated:0,errors:[]},syncedAt:new Date().toISOString()};
+  if(fbReady())for(const i of s.items.filter(x=>x.platform==='facebook'&&x.postId)){
+    try{const r=await fetch(`https://graph.facebook.com/v21.0/${i.postId}?fields=shares,likes.summary(true),comments.summary(true),insights.metric(post_impressions_unique,post_video_views)&access_token=${encodeURIComponent(process.env.FB_PAGE_ACCESS_TOKEN)}`);
+      const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);
+      i.likes=j.likes?.summary?.total_count??i.likes;i.comments=j.comments?.summary?.total_count??i.comments;
+      i.shares=j.shares?.count??i.shares;
+      for(const m of j.insights?.data||[]){const v=m.values?.[0]?.value;if(typeof v==='number')i.views=Math.max(i.views||0,v)}
+      i.syncedAt=res.syncedAt;res.facebook.updated++}catch(e){res.facebook.errors.push({title:i.title,error:e.message})}}
+  else res.facebook.error='غير مربوط';
+  if(ytReady()){try{const tok=await ytToken();const items=s.items.filter(x=>x.platform==='youtube'&&x.postId);
+    for(let k=0;k<items.length;k+=50){const batch=items.slice(k,k+50);
+      const r=await fetch('https://www.googleapis.com/youtube/v3/videos?part=statistics&id='+batch.map(x=>x.postId).join(','),
+        {headers:{Authorization:'Bearer '+tok}});const j=await r.json();
+      if(!r.ok)throw new Error(j.error?.message||r.status);
+      for(const v of j.items||[]){const i=batch.find(x=>x.postId===v.id);if(!i)continue;
+        i.views=+v.statistics.viewCount||0;i.likes=+v.statistics.likeCount||0;i.comments=+v.statistics.commentCount||0;
+        i.syncedAt=res.syncedAt;res.youtube.updated++}}
+    const ct=await connectionTest();res.youtube.channel={subscribers:ct.youtube.subscribers,views:ct.youtube.views,videos:ct.youtube.videos};
+    s.settings.youtubeStats=res.youtube.channel}catch(e){res.youtube.errors.push({error:e.message})}}
+  else res.youtube.error='غير مربوط';
+  s.settings.lastAnalyticsSync=res.syncedAt;await saveState(s);return res}
+// ffmpeg job pipeline: clean-voice | clip | transcode | thumbnail. Input: uploaded file name or https URL. Honest limit: free Render CPU/RAM, large files may time out; scene-synced montage stays in Muse.
+async function runProcessJob(job){
+  const s0=await loadState();const j=s0.jobs.find(x=>x.id===job.id)||job;
+  const done=async(patch)=>{const s=await loadState();const x=s.jobs.find(y=>y.id===job.id);if(x)Object.assign(x,patch);await saveState(s)};
+  if(!ffmpegOk)return done({status:'failed',error:'ffmpeg غير متاح على هذه الاستضافة — المعالجة تتم في Muse'});
+  try{await done({status:'processing',startedAt:new Date().toISOString()});
+    let input;
+    if(job.inputUrl&&/^https:\/\//.test(job.inputUrl)){const r=await fetch(job.inputUrl);if(!r.ok)throw new Error('تعذر جلب الملف');
+      const buf=Buffer.from(await r.arrayBuffer());if(buf.length>80e6)throw new Error('الملف أكبر من 80MB — حد الاستضافة المجانية، عالجه في Muse');
+      input=path.join(UP,'in-'+job.id+path.extname(new URL(job.inputUrl).pathname||'.bin'));fs.writeFileSync(input,buf)}
+    else{input=path.join(UP,path.basename(job.inputName||job.audioName||''));if(!fs.existsSync(input))throw new Error('الملف المرفوع غير موجود')}
+    const ext=job.type==='clean-voice'?'.mp3':job.type==='thumbnail'?'.jpg':'.mp4';
+    const outName='processed-'+job.id+ext,out=path.join(UP,outName);let args;
+    if(job.type==='clean-voice')args=['-y','-i',input,'-af','highpass=f=80,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11','-c:a','libmp3lame','-q:a','2',out];
+    else if(job.type==='clip')args=['-y','-ss',String(+job.start||0),'-i',input,'-t',String(Math.min(+job.duration||30,120)),'-c:v','libx264','-preset','veryfast','-c:a','aac',out];
+    else if(job.type==='thumbnail')args=['-y','-ss',String(+job.start||1),'-i',input,'-frames:v','1','-q:v','2',out];
+    else args=['-y','-i',input,'-vf','scale=min(1920\\,iw):-2','-c:v','libx264','-preset','veryfast','-c:a','aac',out];
+    await new Promise((ok,no)=>{const pr=spawn('ffmpeg',args);let err='';pr.stderr.on('data',d=>err+=d);
+      const to=setTimeout(()=>{pr.kill();no(new Error('انتهت مهلة المعالجة على الاستضافة المجانية'))},10*60e3);
+      pr.on('close',c=>{clearTimeout(to);c===0?ok():no(new Error('ffmpeg: '+err.slice(-300)))})});
+    await done({status:'done',outputUrl:'/uploads/'+outName,finishedAt:new Date().toISOString(),
+      note:'اتعالج بـ ffmpeg. المونتاج بالمشاهد الواقعية المتزامنة مع الصوت يفضل في Muse.'});
+  }catch(e){await done({status:'failed',error:e.message})}}
+
 // ---------- server ----------
 http.createServer(async(req,res)=>{
   const u=new URL(req.url,'http://x');
-  if(u.pathname==='/api/health')return send(res,200,{ok:true,app:'Mohamed Elazhary Content Manager',timezone:'Africa/Cairo',db:dbMode});
+  if(u.pathname==='/api/health'||u.pathname==='/api/ping')return send(res,200,{ok:true,app:'Mohamed Elazhary Content Manager',timezone:'Africa/Cairo',db:dbMode,facebookConfigured:fbReady(),youtubeConfigured:ytReady(),databaseConfigured:!!process.env.DATABASE_URL,ffmpeg:ffmpegOk,ts:new Date().toISOString()});
   if(u.pathname.startsWith('/api/')){
     if(!auth(req))return send(res,401,{error:'unauthorized'});
     try{
@@ -143,6 +205,15 @@ http.createServer(async(req,res)=>{
         i.status=new Date(i.scheduledAt||0)>new Date()?'scheduled':'published';
         if(i.status==='published')i.publishedAt=new Date().toISOString();
         await saveState(s);return send(res,200,{ok:true,postUrl:i.postUrl,status:i.status})}
+
+      if(u.pathname==='/api/connection-test'&&req.method==='POST')return send(res,200,await connectionTest());
+      if(u.pathname==='/api/analytics/sync'&&req.method==='POST')return send(res,200,await analyticsSync());
+      if(u.pathname==='/api/jobs'&&req.method==='GET'){const s=await loadState();return send(res,200,{ffmpeg:ffmpegOk,jobs:s.jobs})}
+      if(u.pathname==='/api/process-job'&&req.method==='POST'){const b=await body(req);const s=await loadState();
+        const job={id:Date.now(),type:b.type||'clean-voice',title:b.title||'',inputName:b.inputName||'',inputUrl:b.inputUrl||'',
+          start:b.start||0,duration:b.duration||30,status:'queued',createdAt:new Date().toISOString()};
+        s.jobs.unshift(job);await saveState(s);runProcessJob(job);
+        return send(res,200,{ok:true,job,note:'تابع الحالة من /api/jobs أو تبويب الصوت والريلز'})}
       if(u.pathname==='/api/reveal-due'&&req.method==='POST'){await tick();return send(res,200,{ok:true})}
       if(u.pathname==='/api/upload'&&req.method==='POST'){const b=await body(req);const name=path.basename(b.name||'file');
         const fn=Date.now()+'-'+name;fs.writeFileSync(path.join(UP,fn),Buffer.from(b.data||'','base64'));
