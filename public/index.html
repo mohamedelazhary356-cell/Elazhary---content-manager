@@ -1,34 +1,8 @@
-<!doctype html>
-<html lang="ar" dir="rtl">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>مدير محتوى محمد الأزهري</title><link rel="stylesheet" href="/style.css"></head>
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مدير محتوى محمد الأزهري</title><link rel="stylesheet" href="/style.css"></head>
 <body>
 <header><img class="hero" src="/hero.jpg" alt="علوم ومحتوى تعليمي"><div class="hero-text"><h1>مدير محتوى محمد الأزهري</h1><p>MR / MOHAMED ELAZHARY · 01123855083 · فيسبوك ويوتيوب فقط</p></div></header>
-<main>
-<section class="card"><h2>إضافة فيديو / منشور</h2>
-<label>كلمة سر الإدارة <input id="password" type="password" placeholder="لو مضبوطة في الاستضافة"></label>
-<label>العنوان <input id="title" placeholder="عنوان الفيديو أو المنشور"></label>
-<label>الكابشن / الوصف <textarea id="caption" rows="3"></textarea></label>
-<div class="row">
-<label>المنصة <select id="platform"><option value="facebook">فيسبوك</option><option value="youtube">يوتيوب</option><option value="both">الاتنين</option></select></label>
-<label>النوع <select id="type"><option value="exam">مراجعة امتحانات</option><option value="curiosity">فضولي</option><option value="lesson">درس طويل</option><option value="post">منشور</option></select></label>
-<label>الصف <input id="grade" placeholder="رابعة ابتدائي"></label>
+<section id="login" class="card wrap"><h2>دخول الإدارة</h2><label>كلمة سر الإدارة<input id="password" type="password"></label><button id="enter">دخول السيستم</button><p id="msg"></p></section>
+<div id="app" hidden>
+<nav id="tabs"></nav><main id="view" class="wrap"></main>
 </div>
-<label>قالب الموعد اليومي (القاهرة) <select id="preset"></select></label>
-<label>موعد النشر <input id="scheduledAt" type="datetime-local"></label>
-<label>ملف فيديو / صورة <input id="file" type="file"></label>
-<label>غلاف / صورة مصغرة <input id="cover" type="file" accept="image/*"></label>
-<p class="hint">الدروس الطويلة: المصغرة بصورة محمد. الريلز: غلاف خطاف من غير صورة محمد.</p>
-<button id="add">إضافة لجدول النشر</button>
-<p id="msg"></p></section>
-
-<section class="card"><h2>قص مقطع من فيديو</h2>
-<label>ملف الفيديو <input id="clipFile" type="file" accept="video/*"></label>
-<div class="row"><label>يبدأ من ثانية <input id="clipStart" type="number" value="0"></label>
-<label>المدة بالثواني <input id="clipDuration" type="number" value="30"></label></div>
-<button id="clipBtn">قص المقطع</button><p id="clipMsg"></p></section>
-
-<section class="card"><h2>جدول النشر وسجل منع التكرار</h2><div id="items"></div></section>
-</main>
-<script src="/app.js"></script>
-</body></html>
+<script src="/app.js"></script></body></html>
