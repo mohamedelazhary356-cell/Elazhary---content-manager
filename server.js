@@ -7,18 +7,28 @@ const STATE=path.join(DATA,'state.json'),SEED=path.join(DATA,'seed.json');
 const seed=()=>JSON.parse(fs.readFileSync(SEED,'utf8'));
 function ensure(s){s=s||{};for(const k of['questions','items','platforms','sourceFiles','competitors','lessons','experiments','jobs','notifications'])if(!Array.isArray(s[k]))s[k]=[];s.settings=s.settings||{};s.settings.phone=s.settings.phone||'01123855083';return s}
 // ---------- persistent DB: DATABASE_URL (TiDB/MySQL or Postgres), fallback file+seed ----------
-let db=null,dbMode='file';
+let db=null,dbMode='file',ytRefreshTokenDb=null;
 async function initDb(){
   const url=process.env.DATABASE_URL; if(!url) return;
   try{
     if(/^postgres/.test(url)){const {Client}=require('pg');db=new Client({connectionString:url,ssl:{rejectUnauthorized:false}});await db.connect();
-      await db.query('CREATE TABLE IF NOT EXISTS cm_state(id INT PRIMARY KEY,state JSONB,updated_at TIMESTAMPTZ DEFAULT now())');dbMode='postgres';}
+      await db.query('CREATE TABLE IF NOT EXISTS cm_state(id INT PRIMARY KEY,state JSONB,updated_at TIMESTAMPTZ DEFAULT now())');
+      await db.query('CREATE TABLE IF NOT EXISTS cm_secrets(name TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TIMESTAMPTZ DEFAULT now())');dbMode='postgres';}
     else{const mysql=require('mysql2/promise');db=await mysql.createConnection(url);
-      await db.query('CREATE TABLE IF NOT EXISTS cm_state(id INT PRIMARY KEY,state LONGTEXT,updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)');dbMode='mysql';}
+      await db.query('CREATE TABLE IF NOT EXISTS cm_state(id INT PRIMARY KEY,state LONGTEXT,updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)');
+      await db.query('CREATE TABLE IF NOT EXISTS cm_secrets(name VARCHAR(100) PRIMARY KEY,value TEXT NOT NULL,updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)');dbMode='mysql';}
     const cur=await dbGet(); if(!cur) await dbPut(ensure(seed())); // migration: seed once
+    ytRefreshTokenDb=await secretGet('youtube_refresh_token');
     console.log('db',dbMode);
-  }catch(e){console.error('DB init failed, file fallback:',e.message);db=null;dbMode='file';}
+  }catch(e){console.error('DB init failed, file fallback:',e.message);db=null;dbMode='file';ytRefreshTokenDb=null;}
 }
+// secrets live in their own table — never in state, backup, export or any page
+async function secretGet(name){if(!db)return null;
+  if(dbMode==='postgres'){const r=await db.query('SELECT value FROM cm_secrets WHERE name=$1',[name]);return r.rows[0]?.value||null}
+  const [r]=await db.query('SELECT value FROM cm_secrets WHERE name=?',[name]);return r[0]?.value||null}
+async function secretPut(name,value){if(!db)throw new Error('قاعدة البيانات غير متصلة');
+  if(dbMode==='postgres')await db.query('INSERT INTO cm_secrets(name,value)VALUES($1,$2)ON CONFLICT(name)DO UPDATE SET value=$2,updated_at=now()',[name,value]);
+  else await db.query('INSERT INTO cm_secrets(name,value)VALUES(?,?)ON DUPLICATE KEY UPDATE value=VALUES(value)',[name,value]);}
 async function dbGet(){if(!db)return null;
   if(dbMode==='postgres'){const r=await db.query('SELECT state FROM cm_state WHERE id=1');return r.rows[0]?ensure(r.rows[0].state):null}
   const [r]=await db.query('SELECT state FROM cm_state WHERE id=1');return r[0]?ensure(JSON.parse(r[0].state)):null}
@@ -42,8 +52,9 @@ function send(res,code,body,type='application/json'){res.writeHead(code,{'Conten
 const auth=req=>!!process.env.ADMIN_PASSWORD&&req.headers['x-admin-password']===process.env.ADMIN_PASSWORD;
 function body(req){return new Promise(ok=>{let b='';req.on('data',c=>{b+=c;if(b.length>60e6)req.destroy()});req.on('end',()=>{try{ok(b?JSON.parse(b):{})}catch{ok({})}})})}
 const fbReady=()=>!!(process.env.FB_PAGE_ID&&process.env.FB_PAGE_ACCESS_TOKEN);
-const ytReady=()=>!!(process.env.YOUTUBE_CLIENT_ID&&process.env.YOUTUBE_CLIENT_SECRET&&process.env.YOUTUBE_REFRESH_TOKEN);
-// ---------- YouTube re-authorization (admin starts it, Mohamed consents, token shown once to him) ----------
+const ytRefreshToken=()=>ytRefreshTokenDb||process.env.YOUTUBE_REFRESH_TOKEN||null;
+const ytReady=()=>!!(process.env.YOUTUBE_CLIENT_ID&&process.env.YOUTUBE_CLIENT_SECRET&&ytRefreshToken());
+// ---------- YouTube re-authorization (admin starts it, Mohamed consents, token saved to DB, never shown) ----------
 const ytRedirect=req=>{const proto=req.headers['x-forwarded-proto']||'https';
   return (process.env.PUBLIC_URL||proto+'://'+req.headers.host)+'/auth/youtube/callback'};
 const ytState=()=>{const exp=Date.now()+10*60e3;
@@ -68,7 +79,9 @@ async function ytCallback(req,res,u){
       redirect_uri:ytRedirect(req),grant_type:'authorization_code'})});
   const j=await r.json();
   if(!r.ok||!j.refresh_token)return page('إعادة ربط يوتيوب','<p>فشل تبادل الكود: '+(j.error_description||j.error||r.status)+'</p><p>تأكد إن رابط الرجوع ده مضاف في Google Cloud ← Credentials ← Authorized redirect URIs:<br><b>'+ytRedirect(req)+'</b></p>');
-  return page('تم التفويض ✅','<p>انسخ القيمة دي وحطها بنفسك في Render ← Environment مكان <b>YOUTUBE_REFRESH_TOKEN</b> وبعدين اعمل إعادة نشر. ما تبعتهاش في الشات وما تشاركهاش مع حد.</p><textarea readonly rows="4" style="width:100%;direction:ltr" onclick="this.select()">'+j.refresh_token+'</textarea><p>بعد الحفظ ارجع للإعدادات واضغط «اختبار الربط» للتأكد.</p>')}
+  try{await secretPut('youtube_refresh_token',j.refresh_token);ytRefreshTokenDb=j.refresh_token}
+  catch(e){return page('إعادة ربط يوتيوب','<p>تم التفويض لكن الحفظ في قاعدة البيانات فشل ('+e.message+'). الربط لسه ما اتجددش — ارجع للإعدادات واضغط «إعادة ربط يوتيوب» من جديد.</p>')}
+  return page('تم التفويض والحفظ ✅','<p>اتحفظ الربط الجديد تلقائيًا في قاعدة بيانات السيستم، ومش محتاج تنسخ أو تحط أي قيمة في Render.</p><p>ارجع للإعدادات واضغط «اختبار الربط» للتأكد إن يوتيوب بقى شغال.</p>')}
 // ---------- Facebook official Graph publish/schedule + answer comment ----------
 async function fbPublish(item){
   if(!fbReady())throw new Error('فيسبوك غير مربوط: ضع FB_PAGE_ID و FB_PAGE_ACCESS_TOKEN في Render Environment');
@@ -90,10 +103,10 @@ async function fbComment(item,text){
 // ---------- YouTube official OAuth + resumable upload + comment ----------
 async function ytToken(){
   const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
-    body:new URLSearchParams({client_id:process.env.YOUTUBE_CLIENT_ID,client_secret:process.env.YOUTUBE_CLIENT_SECRET,refresh_token:process.env.YOUTUBE_REFRESH_TOKEN,grant_type:'refresh_token'})});
+    body:new URLSearchParams({client_id:process.env.YOUTUBE_CLIENT_ID,client_secret:process.env.YOUTUBE_CLIENT_SECRET,refresh_token:ytRefreshToken(),grant_type:'refresh_token'})});
   const j=await r.json();if(!r.ok)throw new Error('YouTube OAuth: '+(j.error_description||j.error||r.status));return j.access_token}
 async function ytPublish(item){
-  if(!ytReady())throw new Error('يوتيوب غير مربوط: ضع YOUTUBE_CLIENT_ID و YOUTUBE_CLIENT_SECRET و YOUTUBE_REFRESH_TOKEN في Render Environment');
+  if(!ytReady())throw new Error('يوتيوب غير مربوط: ضع YOUTUBE_CLIENT_ID و YOUTUBE_CLIENT_SECRET في Render Environment واضغط «إعادة ربط يوتيوب» من الإعدادات');
   if(!item.mediaUrl)throw new Error('يوتيوب يحتاج رابط ملف فيديو مباشر (mediaUrl) للرفع');
   const tok=await ytToken();
   const meta={snippet:{title:item.title.slice(0,100),description:item.caption||'',categoryId:'27'},
@@ -214,7 +227,7 @@ http.createServer(async(req,res)=>{
     try{
       if(u.pathname==='/api/status')return send(res,200,{db:dbMode,facebook:fbReady(),youtube:ytReady(),
         envNeeded:[...(!process.env.DATABASE_URL?['DATABASE_URL']:[]),...(!fbReady()?['FB_PAGE_ID','FB_PAGE_ACCESS_TOKEN']:[]),
-        ...(!ytReady()?['YOUTUBE_CLIENT_ID','YOUTUBE_CLIENT_SECRET','YOUTUBE_REFRESH_TOKEN']:[])]});
+        ...(!process.env.YOUTUBE_CLIENT_ID?['YOUTUBE_CLIENT_ID']:[]),...(!process.env.YOUTUBE_CLIENT_SECRET?['YOUTUBE_CLIENT_SECRET']:[]),...(!ytRefreshToken()?['YOUTUBE_REFRESH_TOKEN أو إعادة ربط يوتيوب من الإعدادات']:[])]});
       if(u.pathname==='/api/state'&&req.method==='GET')return send(res,200,await loadState());
       if(u.pathname==='/api/state'&&req.method==='PUT'){const s=ensure(await body(req));const removed=dedupe(s);await saveState(s);
         return send(res,200,{ok:true,duplicatesRemoved:removed})}
