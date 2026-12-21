@@ -43,6 +43,32 @@ const auth=req=>!!process.env.ADMIN_PASSWORD&&req.headers['x-admin-password']===
 function body(req){return new Promise(ok=>{let b='';req.on('data',c=>{b+=c;if(b.length>60e6)req.destroy()});req.on('end',()=>{try{ok(b?JSON.parse(b):{})}catch{ok({})}})})}
 const fbReady=()=>!!(process.env.FB_PAGE_ID&&process.env.FB_PAGE_ACCESS_TOKEN);
 const ytReady=()=>!!(process.env.YOUTUBE_CLIENT_ID&&process.env.YOUTUBE_CLIENT_SECRET&&process.env.YOUTUBE_REFRESH_TOKEN);
+// ---------- YouTube re-authorization (admin starts it, Mohamed consents, token shown once to him) ----------
+const ytRedirect=req=>{const proto=req.headers['x-forwarded-proto']||'https';
+  return (process.env.PUBLIC_URL||proto+'://'+req.headers.host)+'/auth/youtube/callback'};
+const ytState=()=>{const exp=Date.now()+10*60e3;
+  const sig=crypto.createHmac('sha256',process.env.ADMIN_PASSWORD||'').update(String(exp)).digest('hex');
+  return exp+'.'+sig};
+const ytStateOk=s=>{const [exp,sig]=String(s||'').split('.');
+  if(!exp||+exp<Date.now())return false;
+  const good=crypto.createHmac('sha256',process.env.ADMIN_PASSWORD||'').update(exp).digest('hex');
+  return sig&&sig.length===good.length&&crypto.timingSafeEqual(Buffer.from(sig),Buffer.from(good))};
+function ytAuthUrl(req){const p=new URLSearchParams({client_id:process.env.YOUTUBE_CLIENT_ID,
+  redirect_uri:ytRedirect(req),response_type:'code',access_type:'offline',prompt:'consent',
+  scope:'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/youtube.readonly',
+  state:ytState()});
+  return 'https://accounts.google.com/o/oauth2/v2/auth?'+p}
+async function ytCallback(req,res,u){
+  const page=(title,body)=>send(res,200,'<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>'+title+'</title><body style="font-family:sans-serif;max-width:640px;margin:40px auto;padding:0 16px;line-height:1.8"><h2>'+title+'</h2>'+body+'</body></html>','text/html; charset=utf-8');
+  if(u.searchParams.get('error'))return page('إعادة ربط يوتيوب','<p>اتلغى التفويض أو اترفض. ارجع للإعدادات وحاول تاني.</p>');
+  if(!ytStateOk(u.searchParams.get('state')))return page('إعادة ربط يوتيوب','<p>الرابط انتهى أو غير صالح. ارجع للإعدادات واضغط «إعادة ربط يوتيوب» من جديد.</p>');
+  const code=u.searchParams.get('code');if(!code)return page('إعادة ربط يوتيوب','<p>مفيش كود تفويض. حاول تاني من الإعدادات.</p>');
+  const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({code,client_id:process.env.YOUTUBE_CLIENT_ID,client_secret:process.env.YOUTUBE_CLIENT_SECRET,
+      redirect_uri:ytRedirect(req),grant_type:'authorization_code'})});
+  const j=await r.json();
+  if(!r.ok||!j.refresh_token)return page('إعادة ربط يوتيوب','<p>فشل تبادل الكود: '+(j.error_description||j.error||r.status)+'</p><p>تأكد إن رابط الرجوع ده مضاف في Google Cloud ← Credentials ← Authorized redirect URIs:<br><b>'+ytRedirect(req)+'</b></p>');
+  return page('تم التفويض ✅','<p>انسخ القيمة دي وحطها بنفسك في Render ← Environment مكان <b>YOUTUBE_REFRESH_TOKEN</b> وبعدين اعمل إعادة نشر. ما تبعتهاش في الشات وما تشاركهاش مع حد.</p><textarea readonly rows="4" style="width:100%;direction:ltr" onclick="this.select()">'+j.refresh_token+'</textarea><p>بعد الحفظ ارجع للإعدادات واضغط «اختبار الربط» للتأكد.</p>')}
 // ---------- Facebook official Graph publish/schedule + answer comment ----------
 async function fbPublish(item){
   if(!fbReady())throw new Error('فيسبوك غير مربوط: ضع FB_PAGE_ID و FB_PAGE_ACCESS_TOKEN في Render Environment');
@@ -182,6 +208,7 @@ async function runProcessJob(job){
 http.createServer(async(req,res)=>{
   const u=new URL(req.url,'http://x');
   if(u.pathname==='/api/health'||u.pathname==='/api/ping')return send(res,200,{ok:true,app:'Mohamed Elazhary Content Manager',timezone:'Africa/Cairo',db:dbMode,facebookConfigured:fbReady(),youtubeConfigured:ytReady(),databaseConfigured:!!process.env.DATABASE_URL,ffmpeg:ffmpegOk,ts:new Date().toISOString()});
+  if(u.pathname==='/auth/youtube/callback'){try{return await ytCallback(req,res,u)}catch(e){return send(res,500,'خطأ: '+e.message,'text/plain; charset=utf-8')}}
   if(u.pathname.startsWith('/api/')){
     if(!auth(req))return send(res,401,{error:'unauthorized'});
     try{
@@ -206,6 +233,10 @@ http.createServer(async(req,res)=>{
         if(i.status==='published')i.publishedAt=new Date().toISOString();
         await saveState(s);return send(res,200,{ok:true,postUrl:i.postUrl,status:i.status})}
 
+      if(u.pathname==='/api/youtube/reauth'&&req.method==='POST'){
+        if(!process.env.YOUTUBE_CLIENT_ID||!process.env.YOUTUBE_CLIENT_SECRET)
+          return send(res,400,{error:'ضع YOUTUBE_CLIENT_ID و YOUTUBE_CLIENT_SECRET في Render Environment الأول'});
+        return send(res,200,{ok:true,authUrl:ytAuthUrl(req),redirectUri:ytRedirect(req)})}
       if(u.pathname==='/api/connection-test'&&req.method==='POST')return send(res,200,await connectionTest());
       if(u.pathname==='/api/analytics/sync'&&req.method==='POST')return send(res,200,await analyticsSync());
       if(u.pathname==='/api/jobs'&&req.method==='GET'){const s=await loadState();return send(res,200,{ffmpeg:ffmpegOk,jobs:s.jobs})}
