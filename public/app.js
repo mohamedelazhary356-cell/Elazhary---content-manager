@@ -143,7 +143,7 @@ $('view').innerHTML+=`<div class="card"><h2>الربط الرسمي والنشر
 <p>قاعدة البيانات: <b>${st.db==='file'?'ملف مؤقت — ضع DATABASE_URL عشان الثبات':'ثابتة ('+st.db+')'}</b><br>
 فيسبوك: <b>${st.facebook?'مربوط':'غير مربوط'}</b> · يوتيوب: <b>${st.youtube?'مربوط':'غير مربوط'}</b></p>
 ${st.envNeeded.length?`<p class="muted">ضع القيم دي بنفسك في Render ← Environment (ما تتبعتش في الشات):<br><b>${st.envNeeded.join('<br>')}</b></p>`:'<p>كل الربط جاهز للنشر والجدولة الفعلية وكشف الإجابات تلقائيًا.</p>'}
-<button class="alt" onclick="revealDue()">تشغيل كشف الإجابات المستحقة دلوقتي</button> <button onclick="connTest()">اختبار الربط (من غير نشر)</button> <button onclick="syncAnalytics()">مزامنة التحليلات الحقيقية</button><pre id="connOut"></pre><p class="muted">Keep-awake: خدمة مجانية زي UptimeRobot تراقب /api/ping كل 10 دقايق. النوم ممكن يفضل على الخطة المجانية.</p></div>
+<button class="alt" onclick="revealDue()">تشغيل كشف الإجابات المستحقة دلوقتي</button> <button onclick="connTest()">اختبار الربط (من غير نشر)</button> <button onclick="reauthYoutube()">إعادة ربط يوتيوب</button> <button onclick="syncAnalytics()">مزامنة التحليلات الحقيقية</button><pre id="connOut"></pre><p class="muted">Keep-awake: خدمة مجانية زي UptimeRobot تراقب /api/ping كل 10 دقايق. النوم ممكن يفضل على الخطة المجانية.</p></div>
 <div class="card"><h2>نسخ احتياطي</h2>
 <button onclick="exportBackup()">تنزيل نسخة احتياطية JSON</button>
 <label>استيراد نسخة<input type="file" id="imp" accept=".json"></label>
@@ -166,6 +166,8 @@ else alert(j.error||'فشل النشر — تأكد من الربط في الإ�
 const _addQ=window.addQ;window.addQ=()=>{const q=$('nq').value;
 if(S.questions.some(x=>x.question.trim()===q.trim()))return alert('تكرار: السؤال ده موجود في البنك قبل كده');_addQ()};
 
+window.reauthYoutube=async()=>{const r=await fetch('/api/youtube/reauth',{method:'POST',headers:H()});const j=await r.json();
+if(r.ok&&j.authUrl)location.href=j.authUrl;else alert(j.error||'فشل بدء إعادة ربط يوتيوب')};
 window.connTest=async()=>{$('connOut').textContent='جاري الاختبار…';const r=await fetch('/api/connection-test',{method:'POST',headers:H()});$('connOut').textContent=JSON.stringify(await r.json(),null,2)};
 window.syncAnalytics=async()=>{const r=await fetch('/api/analytics/sync',{method:'POST',headers:H()});const j=await r.json();alert('مزامنة: فيسبوك '+j.facebook.updated+' · يوتيوب '+j.youtube.updated);S=await(await fetch('/api/state',{headers:H()})).json();tab='analytics';render()};
 window.processJob=async type=>{const f=$('vjAudio').files[0];if(!f)return alert('اختر الملف الأول');
